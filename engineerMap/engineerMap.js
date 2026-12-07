@@ -22,7 +22,7 @@ SOFTWARE.
 
 */
 
-var engineerMapVersion = '5.0.0';
+var engineerMapVersion = '5.0.1';
 
 function engineerMap(userOptions) {
     let tableView;
@@ -558,10 +558,7 @@ function engineerMap(userOptions) {
             let mapSvg = d3.select(svgContainer);
             mapSvg.attr('width', winWidth).attr('height', winHeight).html('');
             mapSvg.append('g').attr('id', 'regions' + options.mapElement);
-            let labelLayer;
-            if (options.lblText != 'none') {
-                labelLayer = mapSvg.append('g').attr('id', 'labels-' + options.mapElement);
-            }
+            let labelLayer = mapSvg.append('g').attr('id', 'labels-' + options.mapElement);
             let regionArea = $e('#regions' + options.mapElement);
             data.features.forEach(function (d) {
                 if (d.id == '') { d.id = d.properties.id; }
@@ -627,7 +624,11 @@ function engineerMap(userOptions) {
                     } else if (options.lblText == 'initial') {
                         regionText = region.abbr;
                     } else if (options.lblText == 'none') {
-                        regionText = '';
+                        if (exteriorLabel) {
+                            regionText = region.abbr;
+                        } else {
+                            regionText = '';
+                        }
                     }
 
                     // set title for default browser tooltips
@@ -653,7 +654,7 @@ function engineerMap(userOptions) {
                             .classed('hidden', !!isHiddenDefault);
                     }
 
-                    if (exteriorLabel && options.lblText != 'none') {
+                    if (exteriorLabel) {
                         if (isMobileBrowser()) {
                             labelLayer.append('text')
                                 .attr('x', exteriorLabel[0])
@@ -665,18 +666,21 @@ function engineerMap(userOptions) {
                             labelLayer.append('foreignObject')
                                 .attr('x', labelPos[0])
                                 .attr('y', labelPos[1])
-                                .attr('width', 30)
+                                .attr('width', (options.lblText == 'full') ? 90 : 30)
                                 .attr('height', 14)
                                 .attr('class', 'badge')
                                 .attr('id', options.mapElement + '-' + regionText)
+                                .classed(regionClass, true)
                                 .classed('hidden', !!isHiddenDefault)
                                 .text(regionText)
                                 .append('title').html(regionTooltip);;
                         }
-                    } else {
+                        } else if (options.lblText != 'none') {
                         labelLayer.append('text')
                             .attr('x', labelPos[0])
                             .attr('y', labelPos[1])
+                            .attr('text-anchor', (options.lblText == 'middle') ? 'middle' : 'start')
+                            .attr('dominant-baseline', (options.lblText == 'middle') ? 'middle' : 'baseline')
                             .text(regionText)
                             .attr('class', 'hint')
                             .classed('hidden', !!isHiddenDefault)
@@ -1612,7 +1616,7 @@ function engineerMap(userOptions) {
                     // states
                     cssTheme += '#regions' + options.mapElement + ' a.' + colorCssSelector + ' path { fill: ' + color + '; }' + '\n';
                     // external labels
-                    cssTheme += '#regions' + options.mapElement + ' a.' + colorCssSelector + ' .badge { background: ' + color + '; color: ' + options.mapNormalText + '; }' + '\n';
+                    cssTheme += '#labels-' + options.mapElement + ' foreignObject.' + colorCssSelector + '{ background: ' + color + '; color: ' + options.mapNormalText + '; }' + '\n';
                     cssTheme += '#regions' + options.mapElement + ' a.' + colorCssSelector + ' text.externalLabel { fill: ' + color + '; }' + '\n';
                     // legends
                     cssTheme += '#' + options.mapElement + ' .legend-item.' + colorCssSelector + ' { background-color: ' + color + '; padding: 5px 10px; margin-right: 0.5rem; font-size: 14px; }' + '\n';
