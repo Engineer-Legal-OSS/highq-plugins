@@ -30,7 +30,7 @@ Licensed under the MIT (http://raphaeljs.com/license.html) license.
 
 */
 
-var engineerTreeVersion = '5.0.0';
+var engineerTreeVersion = '5.0.1';
 
 function engineerTree(userOptions) {
     let thisTree = {};
@@ -135,10 +135,9 @@ function engineerTree(userOptions) {
 
             this.minorityHoldingLevel = customOptions.minorityHoldingLevel ? customOptions.minorityHoldingLevel : null;
             this.showMajorityHoldingOnly = customOptions.showMajorityHoldingOnly ? customOptions.showMajorityHoldingOnly : false;
-            this.holdingColumn = customOptions.holdingColumn ? customOptions.holdingColumn : null;
-            if (!this.showMajorityHoldingOnly && this.holdingColumn == null) {
-                throw new Error('Holding column must be specified when showing majority holdings only');
-            }
+            this.holdingColumn = customOptions.holdingColumn !== undefined && customOptions.holdingColumn !== null
+                ? customOptions.holdingColumn
+                : null;
 
             this.preSearchType = customOptions.preSearchType ? customOptions.preSearchType : null; // limit or search
             this.preSearchFrom = customOptions.preSearchFrom ? customOptions.preSearchFrom : null;
@@ -1121,6 +1120,7 @@ function engineerTree(userOptions) {
                                 columns: [],        // [{sequence, columnid, columntypealias, columnvalue}]
                                 items: [],          // normalized rows: {itemid, values: {columnid: displayValue}}
                                 rawItems: [],       // original item objects from the API
+                                columnDetails: {},
                                 tree: null,         // {name: node} root map
                                 roots: [],          // root node names
                                 selectedEntity: null,
@@ -1141,6 +1141,24 @@ function engineerTree(userOptions) {
 
                             App.getEliminateColumn = function () {
                                 return App.findColumnByName(options.eliminateColumnName);
+                            };
+
+                            App.getHoldingColumn = function () {
+                                if (options.holdingColumn === null || options.holdingColumn === undefined) return null;
+                                var index = Number.parseInt(options.holdingColumn, 10);
+                                if (Number.isNaN(index) || index < 0) return null;
+                                return App.state.columns[index] || null;
+                            };
+
+                            App.getHoldingPercentage = function (item) {
+                                var holdingCol = App.getHoldingColumn();
+                                if (!item || !holdingCol) return null;
+                                var rawValue = item.values[holdingCol.columnid];
+                                if (rawValue === undefined || rawValue === null || rawValue === '') return null;
+                                var match = String(rawValue).replace(',', '.').match(/-?\d+(?:\.\d+)?/);
+                                if (!match) return null;
+                                var percentage = Number.parseFloat(match[0]);
+                                return Number.isFinite(percentage) ? percentage : null;
                             };
 
                             App.rebuildTree = function () {
@@ -1179,13 +1197,91 @@ function engineerTree(userOptions) {
                                 if (dd.value !== undefined && dd.value !== '' && dd.value !== null) {
                                     return String(dd.value);
                                 }
-                                if (dd.choices?.choice?.label) {
-                                    return dd.choices.choice.label;
+                                if (dd.choices?.choice) {
+                                    var displayChoices = Array.isArray(dd.choices.choice)
+                                        ? dd.choices.choice
+                                        : [dd.choices.choice];
+                                    var labels = displayChoices.map(function (choice) {
+                                        return String(choice.label || choice.cdata || '').trim();
+                                    }).filter(function (label) { return !!label; });
+                                    if (labels.length) return labels.join(', ');
                                 }
                                 if (dd.linkdisplayname) {
                                     return dd.linkdisplayname;
                                 }
                                 return '';
+                            }
+
+                            function getChoiceId(column, displayValue) {
+                                if (!column) return null;
+                                var normalizedValue = String(displayValue || '')
+                                    .replace('<![CDATA[', '')
+                                    .replace(']]>', '')
+                                    .trim();
+                                var choices = [];
+                                var detailChoices = column.columnspecificdetail?.choices?.choice;
+                                var displayChoices = column.displaydata?.choices?.choice;
+                                if (Array.isArray(detailChoices)) choices = choices.concat(detailChoices);
+                                else if (detailChoices) choices.push(detailChoices);
+                                if (Array.isArray(displayChoices)) choices = choices.concat(displayChoices);
+                                else if (displayChoices) choices.push(displayChoices);
+
+                                for (var i = 0; i < choices.length; i++) {
+                                    var choice = choices[i];
+                                    var label = String(choice.label || choice.cdata || '')
+                                        .replace('<![CDATA[', '')
+                                        .replace(']]>', '')
+                                        .trim();
+                                    if (choice.id !== undefined && label === normalizedValue) {
+                                        return choice.id;
+                                    }
+                                }
+                                return null;
+                            }
+
+                            function buildCreateColumnRawData(column, displayValue, existingRawData) {
+                                var existingChoice = existingRawData?.choices?.choice;
+                                var hasExistingChoice = !!existingChoice;
+                                if (existingChoice) {
+                                    var existingChoices = Array.isArray(existingChoice) ? existingChoice : [existingChoice];
+                                    for (var ci = 0; ci < existingChoices.length; ci++) {
+                                        if (existingChoices[ci].id !== undefined) {
+                                            return {
+                                                choices: {
+                                                    choice: [{ id: String(existingChoices[ci].id) }]
+                                                }
+                                            };
+                                        }
+                                        if (!displayValue) {
+                                            displayValue = String(existingChoices[ci].label || existingChoices[ci].cdata || '')
+                                                .replace('<![CDATA[', '')
+                                                .replace(']]>', '')
+                                                .trim();
+                                        }
+                                    }
+                                }
+
+                                var choiceId = getChoiceId(column, displayValue);
+                                if (choiceId !== null && choiceId !== undefined) {
+                                    return {
+                                        choices: {
+                                            choice: [{ id: String(choiceId) }]
+                                        }
+                                    };
+                                }
+
+                                if (hasExistingChoice) {
+                                    return null;
+                                }
+
+                                if (existingRawData) {
+                                    return JSON.parse(JSON.stringify(existingRawData));
+                                }
+
+                                if (displayValue !== undefined && displayValue !== null && displayValue !== '') {
+                                    return { value: String(displayValue) };
+                                }
+                                return null;
                             }
 
                             // Normalize one API item into {itemid, values:{columnid:val}, raw: item}.
@@ -1236,6 +1332,67 @@ function engineerTree(userOptions) {
                                 };
                             }
 
+                            function buildCreatePayload(sourceItem, parentColumnId, parentValue, holdingColumnId, holdingValue) {
+                                var columns = [];
+                                var sourceColumns = sourceItem && sourceItem.raw && Array.isArray(sourceItem.raw.column)
+                                    ? sourceItem.raw.column
+                                    : [];
+                                var sourceColumnIds = Object.create(null);
+
+                                sourceColumns.forEach(function (sourceColumn) {
+                                    var columnId = String(sourceColumn.attributecolumnid);
+                                    sourceColumnIds[columnId] = true;
+                                    var rawData = sourceColumn.rawdata
+                                        ? JSON.parse(JSON.stringify(sourceColumn.rawdata))
+                                        : null;
+                                    var copiedColumn = {
+                                        attributecolumnid: columnId
+                                    };
+                                    var column = App.findColumnById(columnId);
+                                    if (columnId === String(parentColumnId)) {
+                                        copiedColumn.rawdata = { value: String(parentValue) };
+                                    } else if (columnId === String(holdingColumnId)) {
+                                        copiedColumn.rawdata = { value: String(holdingValue) };
+                                    } else {
+                                        var displayValue = sourceItem.values[columnId];
+                                        var createRawData = buildCreateColumnRawData(column, displayValue, rawData);
+                                        if (createRawData) copiedColumn.rawdata = createRawData;
+                                    }
+                                    columns.push(copiedColumn);
+                                });
+
+                                App.state.columns.forEach(function (column) {
+                                    var columnId = String(column.columnid);
+                                    if (!sourceColumnIds[columnId]) {
+                                        if (columnId === String(parentColumnId)) {
+                                            columns.push({
+                                                attributecolumnid: columnId,
+                                                rawdata: { value: String(parentValue) }
+                                            });
+                                        } else if (columnId === String(holdingColumnId)) {
+                                            columns.push({
+                                                attributecolumnid: columnId,
+                                                rawdata: { value: String(holdingValue) }
+                                            });
+                                        } else {
+                                            var displayValue = sourceItem ? (sourceItem.values[columnId] || '') : '';
+                                            if (displayValue !== '') {
+                                                var createRawData = buildCreateColumnRawData(column, displayValue, null);
+                                                columns.push({
+                                                    attributecolumnid: columnId,
+                                                    rawdata: createRawData || { value: String(displayValue) }
+                                                });
+                                            }
+                                        }
+                                    }
+                                });
+                                return {
+                                    data: {
+                                        item: [{ column: columns }]
+                                    }
+                                };
+                            }
+
                             // Build a PUT payload to eliminate one item by setting the eliminate column to the eliminated status value.
                             function buildEliminatePayload(itemid, columnId, value) {
                                 return {
@@ -1266,20 +1423,17 @@ function engineerTree(userOptions) {
                             // PUT an update to the iSheet items endpoint. Returns a promise.
                             function putUpdate(sheetId, itemid, payload) {
                                 var url = './api/20/isheet/' + sheetId + '/items/' + itemid;
+                                var deferred = $e.Deferred();
                                 App.logApi('PUT start', { url: url, itemid: itemid, payload: payload });
-                                return $e.ajax({
+                                $e.ajax({
                                     url: url,
                                     method: 'PUT',
                                     contentType: 'application/json',
-                                    dataType: 'text',
                                     headers: { Accept: 'application/json' },
                                     data: JSON.stringify(payload)
                                 }).done(function (data) {
-                                    if (data === '' || data === null || data === undefined) {
-                                        App.logApi('PUT success (empty body)', { url: url, itemid: itemid, status: 200, response: data });
-                                    } else {
-                                        App.logApi('PUT success', { url: url, itemid: itemid, response: data });
-                                    }
+                                    App.logApi('PUT response', { url: url, itemid: itemid, response: data });
+                                    deferred.resolve(data);
                                 }).fail(function (xhr, status, error) {
                                     if ((xhr?.status === 200) || (xhr?.status === 204)) {
                                         App.logApi('PUT resolved with HTTP success but empty body', {
@@ -1289,10 +1443,13 @@ function engineerTree(userOptions) {
                                             responseText: xhr?.responseText,
                                             error: error
                                         });
-                                        return;
+                                        deferred.resolve();
+                                    } else {
+                                        App.logApiError('PUT failed', xhr, status, error);
+                                        deferred.reject(xhr);
                                     }
-                                    App.logApiError('PUT failed', xhr, status, error);
                                 });
+                                return deferred.promise();
                             }
 
                             // Retry a PUT once on failure, then resolve/reject.
@@ -1301,6 +1458,131 @@ function engineerTree(userOptions) {
                                     null,
                                     function () { return putUpdate(sheetId, itemid, payload); }
                                 );
+                            }
+
+                            function parseJsonResponse(data) {
+                                if (typeof data === 'string') {
+                                    try {
+                                        return JSON.parse(data);
+                                    } catch (error_) {
+                                        return null;
+                                    }
+                                }
+                                return data || null;
+                            }
+
+                            function pollProgressiveKey(progressiveKey, interval, attempts) {
+                                var deferred = $e.Deferred();
+                                interval = interval || 1000;
+                                attempts = attempts || 30;
+                                var remaining = attempts;
+
+                                function poll(currentKey) {
+                                    $e.ajax({
+                                        url: './api/20/progressivekeystatus/' + encodeURIComponent(currentKey),
+                                        method: 'POST',
+                                        headers: { Accept: 'application/json' },
+                                        dataType: 'json'
+                                    }).then(function (result) {
+                                        var status = String(result.progressivekeystatus || '').toUpperCase();
+                                        if (status === 'INPROGRESS') {
+                                            remaining--;
+                                            if (remaining <= 0) {
+                                                deferred.reject({ statusText: 'Progressive write timed out' });
+                                                return;
+                                            }
+                                            var nextKey = result.progressivekey || currentKey;
+                                            setTimeout(function () { poll(nextKey); }, interval);
+                                            return;
+                                        }
+
+                                        if (status === 'FAIL') {
+                                            deferred.reject({ statusText: result.message || 'Progressive write failed' });
+                                            return;
+                                        }
+
+                                        if (result.error) {
+                                            deferred.reject({
+                                                statusText: result.error.message || result.error || 'Progressive write failed',
+                                                response: result
+                                            });
+                                            return;
+                                        }
+
+                                        var items = result.items && result.items.item
+                                            ? (Array.isArray(result.items.item) ? result.items.item : [result.items.item])
+                                            : [];
+                                        var failed = items.filter(function (item) {
+                                            return String(item.status || '').toUpperCase() !== 'SUCCESS' ||
+                                                String(item.statuscode || '') !== '200';
+                                        });
+                                        if (failed.length) {
+                                            deferred.reject({
+                                                statusText: failed[0].message || 'Progressive write failed',
+                                                response: result
+                                            });
+                                            return;
+                                        }
+                                        deferred.resolve(result);
+                                    }, function (xhr) {
+                                        deferred.reject(xhr);
+                                    });
+                                }
+
+                                poll(progressiveKey);
+                                return deferred.promise();
+                            }
+
+                            function waitForProgressiveResponse(data) {
+                                var result = parseJsonResponse(data);
+                                var key = result && result.response
+                                    ? result.response.progressivekey
+                                    : result && result.progressivekey;
+                                if (!key) return $e.Deferred().resolve(result).promise();
+                                return pollProgressiveKey(key);
+                            }
+
+                            function waitForCreateProgressiveResponse(data) {
+                                var result = parseJsonResponse(data);
+                                var key = result && result.response
+                                    ? result.response.progressivekey
+                                    : result && result.progressivekey;
+                                if (!key) {
+                                    return $e.Deferred().reject({
+                                        statusText: 'Record creation response did not include a progressive key'
+                                    }).promise();
+                                }
+                                return pollProgressiveKey(key);
+                            }
+
+                            function postCreateItem(sheetId, payload) {
+                                var url = './api/20/isheet/' + sheetId + '/items';
+                                var deferred = $e.Deferred();
+                                App.logApi('POST create start', { url: url, payload: payload });
+                                $e.ajax({
+                                    url: url,
+                                    method: 'POST',
+                                    contentType: 'application/json',
+                                    headers: { Accept: 'application/json' },
+                                    data: JSON.stringify(payload)
+                                }).done(function (data) {
+                                    App.logApi('POST create response', { url: url, response: data });
+                                    waitForCreateProgressiveResponse(data).then(function (result) {
+                                        App.logApi('POST create success', { url: url, response: result });
+                                        deferred.resolve(result);
+                                    }, function (xhr) {
+                                        App.logApiError('POST create progressive failure', xhr, 'FAIL', xhr?.statusText);
+                                        deferred.reject(xhr);
+                                    });
+                                }).fail(function (xhr, status, error) {
+                                    App.logApiError('POST create failed', xhr, status, error);
+                                    deferred.reject(xhr);
+                                });
+                                return deferred.promise();
+                            }
+
+                            function postCreateItemWithRetry(sheetId, payload) {
+                                return postCreateItem(sheetId, payload);
                             }
 
                             // ---- Rendering --------------------------------------------------------
@@ -1334,8 +1616,11 @@ function engineerTree(userOptions) {
 
                             App.bindShell = function ($c) {
                                 console.log('Loading sheetId=' + App.state.sheetId + ', viewId=' + App.state.viewId);
-                                App.loadColumnDetails(App.state.sheetId, App.state.viewId);
-                                App.loadSheet(App.state.sheetId, App.state.viewId);
+                                var detailsPromise = App.loadColumnDetails(App.state.sheetId, App.state.viewId);
+                                detailsPromise.then(
+                                    function () { App.loadSheet(App.state.sheetId, App.state.viewId); },
+                                    function () { App.loadSheet(App.state.sheetId, App.state.viewId); }
+                                );
                             };
 
                             // ---- Data loading -----------------------------------------------------
@@ -1377,6 +1662,7 @@ function engineerTree(userOptions) {
                                                 if (!App.state.columns.length && isheetData.head?.headcolumn) {
                                                     App.state.columns = Array.isArray(isheetData.head.headcolumn) ? isheetData.head.headcolumn : [isheetData.head.headcolumn];
                                                 }
+                                                App.mergeColumnDetails();
                                                 if ($e.isEmptyObject(lookupData)) {
                                                     lookupData = result;
                                                 } else {
@@ -1421,16 +1707,26 @@ function engineerTree(userOptions) {
 
                             App.loadColumnDetails = function (sheetId, viewId) {
                                 var requestUrl = './api/20/isheets/admin/' + sheetId + '/columns?sheetviewid=' + viewId;
-                                $e.ajax({
+                                return $e.ajax({
                                     url: requestUrl,
                                     method: 'GET',
                                     headers: { Accept: 'application/json' }
                                 }).then(function (data) {
                                     let editPermission;
-                                    if (data.column?.length) {
-                                        data.column.forEach(function (col) {
+                                    var adminColumns = data.column
+                                        ? (Array.isArray(data.column) ? data.column : [data.column])
+                                        : [];
+                                    if (adminColumns.length) {
+                                        adminColumns.forEach(function (col) {
                                             if (col.editpermission == 1) {
                                                 editPermission = true;
+                                            }
+                                            App.state.columnDetails[String(col.columnid)] = col;
+                                            for (var ci = 0; ci < App.state.columns.length; ci++) {
+                                                if (String(App.state.columns[ci].columnid) === String(col.columnid)) {
+                                                    App.state.columns[ci].columnspecificdetail = col.columnspecificdetail || {};
+                                                    break;
+                                                }
                                             }
                                             if (col.name === options.eliminateColumnName) {
                                                 App.state.eliminateColumnId = col.columnid;
@@ -1479,6 +1775,17 @@ function engineerTree(userOptions) {
                                     if (String(App.state.columns[i].columnid) === String(id)) return App.state.columns[i];
                                 }
                                 return null;
+                            };
+
+                            App.mergeColumnDetails = function () {
+                                for (var i = 0; i < App.state.columns.length; i++) {
+                                    var column = App.state.columns[i];
+                                    var detail = App.state.columnDetails[String(column.columnid)];
+                                    if (detail) {
+                                        column.columnspecificdetail = detail.columnspecificdetail || {};
+                                        column.columntypealias = column.columntypealias || detail.columntypealias;
+                                    }
+                                }
                             };
 
                             // ---- Main panel (search + actions) ------------------------------------
@@ -1761,7 +2068,7 @@ function engineerTree(userOptions) {
                                     var values = visibleColumns.map(function (col) {
                                         return '<td style="width:120px; min-width:120px;">' + App.esc(share.values[col.columnid] || '') + '</td>';
                                     }).join('');
-                                    return '<tr><td style="width:60px; min-width:60px;"><input type="radio" name="etm-move-share" class="etm-move-share" value="' + shareIndex + '" /></td>' +
+                                    return '<tr class="etm-move-share-row" data-share-index="' + shareIndex + '" style="cursor:pointer;"><td style="width:60px; min-width:60px;"><input type="radio" name="etm-move-share" class="etm-move-share" value="' + shareIndex + '" /></td>' +
                                         '<td style="width:60px; min-width:60px;">' + App.esc(share.itemid) + '</td>' + values + '</tr>';
                                 }).join('');
 
@@ -1771,6 +2078,7 @@ function engineerTree(userOptions) {
                                     '<label class="etm-label">Share to transfer</label>' +
                                     '<div class="table-responsive" style="overflow-x:auto; overflow-y:hidden; max-width:100%;"><table class="table table-condensed table-bordered" style="width:max-content; min-width:100%; white-space:nowrap;"><thead><tr><th style="width:60px; min-width:60px;">Select</th><th style="width:60px; min-width:60px;">Item ID</th>' + shareHeaders + '</tr></thead><tbody>' + shareRows + '</tbody></table></div>' +
                                     '<div class="etm-move-share-confirm" style="margin-top:12px;"></div>' +
+                                    '<div class="etm-move-transfer-confirm" style="margin-top:12px;"></div>' +
                                     '<label class="etm-label" for="etm-move-pick">New parent entity</label>' +
                                     '<input type="text" class="form-control etm-typeahead etm-move-pick" placeholder="Type a company name..." autocomplete="off" />' +
                                     '<div class="etm-move-parent-confirm" style="margin-top:12px;"></div>' +
@@ -1783,19 +2091,100 @@ function engineerTree(userOptions) {
 
                                 var pickedShare = null;
                                 var pickedParent = null;
+                                var transferType = null;
+                                var partialPercentage = null;
                                 var $go = $e('#' + options.container + ' .etm-move-go');
-                                function updateMoveButton() {
-                                    $go.prop('disabled', !(pickedShare && pickedParent));
+
+                                function getShareholdingPercentage(share) {
+                                    var percentage = App.getHoldingPercentage(share);
+                                    return percentage !== null && percentage > 0 ? percentage : null;
                                 }
 
-                                $e('#' + options.container + ' .etm-move-share').on('change', function () {
-                                    pickedShare = shares[Number.parseInt($e(this).val(), 10)];
+                                function updateMoveButton() {
+                                    var partialValid = transferType === 'all';
+                                    if (transferType === 'partial') {
+                                        var maximum = getShareholdingPercentage(pickedShare);
+                                        partialValid = maximum !== null && partialPercentage !== null &&
+                                            Number.isFinite(partialPercentage) && partialPercentage > 0 &&
+                                            partialPercentage <= maximum;
+                                    }
+                                    $go.prop('disabled', !(pickedShare && pickedParent && partialValid));
+                                }
+
+                                function selectMoveShare(shareIndex) {
+                                    pickedShare = shares[Number.parseInt(shareIndex, 10)];
+                                    if (!pickedShare) return;
                                     var html = '<div class="alert alert-info"><b>Selected share:</b> Item ID ' + App.esc(pickedShare.itemid) + '<br/>';
                                     visibleColumns.forEach(function (col) {
                                         html += App.esc(col.columnvalue) + ': ' + App.esc(pickedShare.values[col.columnid] || '') + '<br/>';
                                     });
                                     html += '</div>';
                                     $e('#' + options.container + ' .etm-move-share-confirm').html(html);
+
+                                    transferType = 'all';
+                                    partialPercentage = null;
+                                    var maximum = getShareholdingPercentage(pickedShare);
+                                    var holdingHelp = maximum === null
+                                        ? 'Unable to determine the shareholding percentage.'
+                                        : 'Maximum percentage: ' + maximum + '%';
+                                    $e('#' + options.container + ' .etm-move-transfer-confirm').html(
+                                        '<label class="etm-label">Transfer amount</label>' +
+                                        '<div class="radio"><label><input type="radio" name="etm-move-transfer" class="etm-move-transfer" value="all" checked /> ALL Shares</label></div>' +
+                                        '<div class="radio"><label' +
+                                        (App.getHoldingColumn() === null ? ' title="Partial transfer is unavailable because the holdingColumn option is not specified."' : '') +
+                                        '><input type="radio" name="etm-move-transfer" class="etm-move-transfer" value="partial"' +
+                                        (App.getHoldingColumn() === null ? ' disabled' : '') +
+                                        ' /> Partial Share</label></div>' +
+                                        '<div class="etm-move-partial" style="display:none;">' +
+                                        '<label class="etm-label" for="etm-move-percentage">Percentage to transfer</label>' +
+                                        '<input type="number" id="etm-move-percentage" class="form-control etm-move-percentage" min="0.01"' +
+                                        (maximum === null ? '' : ' max="' + maximum + '"') +
+                                        ' step="0.01" placeholder="Enter a percentage" />' +
+                                        '<small class="text-muted">' + App.esc(holdingHelp) + '</small>' +
+                                        '</div>'
+                                    );
+                                    updateMoveButton();
+                                }
+
+                                $e('#' + options.container + ' .etm-workspace').on('change', '.etm-move-share', function () {
+                                    selectMoveShare($e(this).val());
+                                });
+
+                                $e('#' + options.container + ' .etm-workspace').on('click', '.etm-move-share-row', function () {
+                                    var $radio = $e(this).find('.etm-move-share');
+                                    $radio.prop('checked', true);
+                                    selectMoveShare($e(this).attr('data-share-index'));
+                                });
+
+                                $e('#' + options.container + ' .etm-workspace').on('change', '.etm-move-transfer', function () {
+                                    if ($e(this).val() === 'partial' && App.getHoldingColumn() === null) {
+                                        $e(this).prop('checked', false);
+                                        return;
+                                    }
+                                    transferType = $e(this).val();
+                                    partialPercentage = null;
+                                    var $partial = $e('#' + options.container + ' .etm-move-partial');
+                                    $partial.toggle(transferType === 'partial');
+                                    if (transferType === 'partial') {
+                                        $e('#' + options.container + ' .etm-move-percentage').val('');
+                                    }
+                                    updateMoveButton();
+                                });
+
+                                $e('#' + options.container + ' .etm-workspace').on('input', '.etm-move-percentage', function () {
+                                    partialPercentage = Number.parseFloat($e(this).val());
+                                    var maximum = getShareholdingPercentage(pickedShare);
+                                    var invalid = transferType !== 'partial' || maximum === null ||
+                                        !Number.isFinite(partialPercentage) || partialPercentage <= 0 ||
+                                        partialPercentage > maximum;
+                                    $e(this).toggleClass('has-error', invalid);
+                                    $e(this).attr('title', invalid ? 'Enter a percentage greater than 0 and not above the selected shareholding.' : '');
+                                    $e(this)[0].setCustomValidity(invalid ? 'Invalid transfer percentage.' : '');
+                                    updateMoveButton();
+                                });
+
+                                $e('#' + options.container + ' .etm-workspace').on('change', '.etm-move-percentage', function () {
+                                    partialPercentage = Number.parseFloat($e(this).val());
                                     updateMoveButton();
                                 });
 
@@ -1807,8 +2196,8 @@ function engineerTree(userOptions) {
                                     $e('#' + options.container + ' .etm-workspace').append('<datalist id="' + options.container + '-etm-move-list">' + names.map(function (n) { return '<option value="' + App.esc(n) + '">'; }).join('') + '</datalist>');
                                 }
 
-                                $pick.on('change typeahead:select typeahead:selected', function () {
-                                    var nm = $e(this).val().trim();
+                                function resolveMoveParent() {
+                                    var nm = $pick.val().trim();
                                     pickedParent = null;
                                     for (const element of App.state.items) {
                                         if (element.values[nameCol.columnid] === nm) { pickedParent = element; break; }
@@ -1825,24 +2214,117 @@ function engineerTree(userOptions) {
                                     html += '</div>';
                                     $e('#' + options.container + ' .etm-move-parent-confirm').html(html);
                                     updateMoveButton();
-                                });
+                                }
+
+                                $pick.on('input change blur typeahead:select typeahead:selected', resolveMoveParent);
 
                                 $go.on('click', function () {
                                     if (!pickedShare || !pickedParent) return;
-                                    App.doMove(pickedShare, pickedParent);
+                                    App.doMove(pickedShare, pickedParent, transferType, partialPercentage);
                                 });
                             };
 
-                            App.doMove = function (share, newParent) {
+                            App.doMove = function (share, newParent, transferType, partialPercentage) {
                                 var parentCol = App.getParentColumn();
                                 var nameCol = App.getNameColumn();
                                 var newParentName = newParent.values[nameCol.columnid];
                                 var sheetId = App.state.sheetId;
-                                var payload = buildUpdatePayload(share.itemid, parentCol.columnid, newParentName);
+                                var payload;
+                                if (transferType === 'partial') {
+                                    var holdingCol = App.getHoldingColumn();
+                                    var maximum = App.getHoldingPercentage(share);
+                                    if (!Number.isFinite(partialPercentage) || partialPercentage <= 0 ||
+                                        maximum === null || !Number.isFinite(maximum) || partialPercentage > maximum) {
+                                        App.showMsg('#' + options.container + ' .etm-move-msg',
+                                            'Partial transfer must be greater than 0 and not exceed ' +
+                                            (maximum === null ? 'the selected shareholding.' : maximum + '%.'), 'danger');
+                                        return;
+                                    }
+                                    if (!holdingCol) {
+                                        App.showMsg('#' + options.container + ' .etm-move-msg', 'Shareholding column not found.', 'danger');
+                                        return;
+                                    }
+
+                                    var $btn = $e('#' + options.container + ' .etm-move-go').prop('disabled', true).text('Moving...');
+                                    var remainingPercentage = maximum - partialPercentage;
+                                    var sourceName = share.values[nameCol.columnid];
+                                    var existingTarget = null;
+
+                                    for (const element of App.state.items) {
+                                        var item = element;
+                                        if (item.itemid !== share.itemid &&
+                                            item.values[nameCol.columnid] === sourceName &&
+                                            item.values[parentCol.columnid] === newParentName) {
+                                            existingTarget = item;
+                                            break;
+                                        }
+                                    }
+
+                                    var sourcePayload = buildUpdatePayload(
+                                        share.itemid,
+                                        holdingCol.columnid,
+                                        remainingPercentage
+                                    );
+
+                                    function finishPartialMove() {
+                                        App.showMsg('#' + options.container + ' .etm-move-msg',
+                                            App.esc(partialPercentage + '% of the shares transferred to ' + newParentName) + '.', 'success');
+                                        App.reloadAfterEdit();
+                                    }
+
+                                    function failPartialMove(xhr) {
+                                        $btn.prop('disabled', false).text('Transfer');
+                                        App.showMsg('#' + options.container + ' .etm-move-msg',
+                                            'Partial transfer failed: ' + (xhr.statusText || 'error'), 'danger');
+                                    }
+
+                                    if (existingTarget) {
+                                        var existingPercentage = App.getHoldingPercentage(existingTarget);
+                                        if (existingPercentage === null) {
+                                            App.showMsg('#' + options.container + ' .etm-move-msg',
+                                                'Existing target shareholding could not be determined.', 'danger');
+                                            $btn.prop('disabled', false).text('Transfer');
+                                            return;
+                                        }
+                                        var mergedPercentage = existingPercentage + partialPercentage;
+                                        var targetPayload = buildUpdatePayload(
+                                            existingTarget.itemid,
+                                            holdingCol.columnid,
+                                            mergedPercentage
+                                        );
+                                        putUpdateWithRetry(sheetId, existingTarget.itemid, targetPayload)
+                                            .then(function () {
+                                                return putUpdateWithRetry(sheetId, share.itemid, sourcePayload);
+                                            })
+                                            .then(finishPartialMove)
+                                            .fail(failPartialMove);
+                                    } else {
+                                        var createPayload = buildCreatePayload(
+                                            share,
+                                            parentCol.columnid,
+                                            newParentName,
+                                            holdingCol.columnid,
+                                            partialPercentage
+                                        );
+                                        postCreateItemWithRetry(sheetId, createPayload)
+                                            .then(function () {
+                                                return putUpdateWithRetry(sheetId, share.itemid, sourcePayload);
+                                            })
+                                            .then(finishPartialMove)
+                                            .fail(failPartialMove);
+                                    }
+                                    return;
+                                } else {
+                                    payload = buildUpdatePayload(share.itemid, parentCol.columnid, newParentName);
+                                }
 
                                 var $btn = $e('#' + options.container + ' .etm-move-go').prop('disabled', true).text('Moving...');
                                 putUpdateWithRetry(sheetId, share.itemid, payload).then(function () {
-                                    App.showMsg('#' + options.container + ' .etm-move-msg', 'Entity moved under ' + App.esc(newParentName) + '.', 'success');
+                                    var transferDescription = transferType === 'partial'
+                                        ? partialPercentage + '% of the shares transferred to '
+                                        : 'Entity moved under ';
+                                    App.showMsg('#' + options.container + ' .etm-move-msg',
+                                        App.esc(transferDescription + newParentName) + '.', 'success');
                                     App.reloadAfterEdit();
                                 }).fail(function (xhr) {
                                     $btn.prop('disabled', false).text('Transfer');
