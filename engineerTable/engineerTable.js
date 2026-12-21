@@ -22,7 +22,7 @@ SOFTWARE.
 
 */
 
-var engineerTableVersion = '5.0.0';
+var engineerTableVersion = '5.0.1';
 
 function engineerTable(tableOptions, parentElement) {
     let uuid;
@@ -60,8 +60,19 @@ function engineerTable(tableOptions, parentElement) {
         $e('#' + uuid + ' .el-loading').show();
     }
 
-    // Passes the sheet view XML link the support function and uses a callback to build the table.
-    engineercore_loadDoc(tableOptions.iSheetViewLink, parseiSheet);
+    if (tableOptions.cachedData) {
+        try {
+            let xmlObj = engineercore_getCache(tableOptions.cachedData);
+            console.log('Using cached data for ' + tableOptions.cachedData);
+            buildTable(xmlObj, tableOptions, parentElement);
+        } catch (error) {
+            console.error('Error using cached data, loading from source - ' + error);
+            engineercore_loadDoc(tableOptions.iSheetViewLink, parseiSheet);
+        }
+    } else {
+        engineercore_loadDoc(tableOptions.iSheetViewLink, parseiSheet);
+    }
+
     function parseiSheet(xmlDoc) {
         let xmlObj = engineercore_xmlToObj(xmlDoc);
         buildTable(xmlObj, tableOptions, parentElement);
@@ -275,6 +286,7 @@ function buildTable(xmlObj, tableOptions, parentElement) {
                 this.rowButtonText = '▼';
                 this.rowButtonWidth = '38';
             }
+            this.cachedData = customOptions.cachedData ? customOptions.cachedData : null;
             this.openModal = customOptions.openModal ? customOptions.openModal : null;
             this.onRender = customOptions.onRender ? customOptions.onRender : function (tableid) { };
             this.onDataLoad = customOptions.onDataLoad ? customOptions.onDataLoad : function (data) { return data; };
@@ -360,7 +372,7 @@ function buildTable(xmlObj, tableOptions, parentElement) {
             this.fileLinkMap = [];
             this.fileLinkObj = {};
             this.totalWidth = 0;
-            this.recordsCount = xmlObj.view.recordCount;
+            this.recordsCount = xmlObj.view?.recordCount ? xmlObj.view.recordCount : xmlObj.view.data.item.length;
             this.xmlGridObj = null;
             this.selector = options.overrideSelector ? options.overrideSelector : options.appendSelector;
             // Contacts mode state.
@@ -2167,7 +2179,7 @@ function buildTable(xmlObj, tableOptions, parentElement) {
                         const name = user.userDisplayName?.cdata || '';
                         let email = user.email?.cdata || '';
                         if (email) {
-                            email = ' '+escapeHtml(email)
+                            email = ' ' + escapeHtml(email)
                         }
                         return `${escapeHtml(name)}${email}`;
                     }).join(users.length > 1 ? ', ' : '');
@@ -2253,56 +2265,56 @@ function buildTable(xmlObj, tableOptions, parentElement) {
                     }
                 }
 
-                    // Document links
-                    if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_DOCUMENT_LINK') {
-                        const rawDoc = cellContent.rawData?.document;
-                        if (rawDoc) {
-                            const arr = Array.isArray(rawDoc) ? rawDoc : [rawDoc];
-                            arr.forEach(d => {
-                                const name = d?.docName?.cdata;
-                                if (!name) {
-                                    return;
-                                }
-                                const ext = d?.docExtension?.cdata;
-                                const safeExt = (ext || '').toString().replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'file';
-                                const iconHtml = '<img class="imgIcon tooltipShow" src="./images/fileicon/large_' + safeExt + '.svg" alt="' + safeExt + '" title="" data-original-title="' + safeExt + '">';
-                                anchors.push('<a href="#" class="table-view el-file-link" onclick="' + makeOnclick(name, safeExt) + '">' + iconHtml + ' ' + escapeHtml(name) + '</a>');
-                            });
-                        }
+                // Document links
+                if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_DOCUMENT_LINK') {
+                    const rawDoc = cellContent.rawData?.document;
+                    if (rawDoc) {
+                        const arr = Array.isArray(rawDoc) ? rawDoc : [rawDoc];
+                        arr.forEach(d => {
+                            const name = d?.docName?.cdata;
+                            if (!name) {
+                                return;
+                            }
+                            const ext = d?.docExtension?.cdata;
+                            const safeExt = (ext || '').toString().replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'file';
+                            const iconHtml = '<img class="imgIcon tooltipShow" src="./images/fileicon/large_' + safeExt + '.svg" alt="' + safeExt + '" title="" data-original-title="' + safeExt + '">';
+                            anchors.push('<a href="#" class="table-view el-file-link" onclick="' + makeOnclick(name, safeExt) + '">' + iconHtml + ' ' + escapeHtml(name) + '</a>');
+                        });
                     }
+                }
 
-                    // Folder links
-                    if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_FOLDER_LINK') {
-                        const rawFolder = cellContent.rawData?.folder;
-                        if (rawFolder) {
-                            const arr = Array.isArray(rawFolder) ? rawFolder : [rawFolder];
-                            arr.forEach(f => {
-                                let name = f?.folderName?.cdata;
-                                if (!name) {
-                                    return;
-                                }
-                                name = name.replace('/', '');
-                                if (name.length < 1) {
-                                    return;
-                                }
-                                const iconHtml = '<span class="icon-folder"></span>';
-                                anchors.push('<a href="#" class="table-view el-file-link" onclick="' + makeOnclick(name, '') + '">' + iconHtml + ' ' + escapeHtml(name) + '</a>');
-                            });
-                        }
+                // Folder links
+                if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_FOLDER_LINK') {
+                    const rawFolder = cellContent.rawData?.folder;
+                    if (rawFolder) {
+                        const arr = Array.isArray(rawFolder) ? rawFolder : [rawFolder];
+                        arr.forEach(f => {
+                            let name = f?.folderName?.cdata;
+                            if (!name) {
+                                return;
+                            }
+                            name = name.replace('/', '');
+                            if (name.length < 1) {
+                                return;
+                            }
+                            const iconHtml = '<span class="icon-folder"></span>';
+                            anchors.push('<a href="#" class="table-view el-file-link" onclick="' + makeOnclick(name, '') + '">' + iconHtml + ' ' + escapeHtml(name) + '</a>');
+                        });
                     }
+                }
 
-                    // Join (single value) or fallback
-                    if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_JOIN' && cellContent.rawData?.cdata) {
-                        anchors.push('<a href="#" class="table-view el-join el-file-link" onclick="' + makeOnclick('', '') + '">' + escapeHtml(cellContent.rawData.cdata) + '</a>');
-                    }
+                // Join (single value) or fallback
+                if (cellContent.columnTypeAlias == 'SHEET_COLUMN_TYPE_JOIN' && cellContent.rawData?.cdata) {
+                    anchors.push('<a href="#" class="table-view el-join el-file-link" onclick="' + makeOnclick('', '') + '">' + escapeHtml(cellContent.rawData.cdata) + '</a>');
+                }
 
-                    if (anchors.length > 0) {
-                        cellContent.content = '<div class="table-view">' + anchors.join(' ') + '</div>';
-                    } else {
-                        cellContent.content = '<div class="table-view"></div>';
-                    }
-                    break;
-                
+                if (anchors.length > 0) {
+                    cellContent.content = '<div class="table-view">' + anchors.join(' ') + '</div>';
+                } else {
+                    cellContent.content = '<div class="table-view"></div>';
+                }
+                break;
+
             }
             case 'SHEET_COLUMN_TYPE_MULTIPLE_LINE_TEXT': {
                 let defaultContent = cellContent.displayData?.cdata ? cellContent.displayData.cdata : '';
