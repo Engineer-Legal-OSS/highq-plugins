@@ -1584,6 +1584,9 @@ function buildTable(xmlObj, tableOptions, parentElement) {
             if (cell.columnTypeAlias === 'SHEET_COLUMN_TYPE_DATE_AND_TIME') {
                 return cell.rawData?.cdata || '';
             }
+            if (cell.columnTypeAlias === 'SHEET_COLUMN_TYPE_CHOICE') {
+                return cell.rawData?.choice[0]?.cdata || '';
+            }
             return isNumeric ? cell.numeric?.toString() : cell.displayData?.cdata || '';
         }
 
